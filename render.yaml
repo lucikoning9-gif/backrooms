@@ -1,0 +1,7 @@
+services:
+  - type: web
+    name: backrooms-multi
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: node server.js
