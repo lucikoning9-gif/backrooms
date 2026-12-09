@@ -94,21 +94,23 @@ addEventListener('touchend',e=>{for(const t of e.changedTouches){if(t.identifier
 // ---- audio y voz por proximidad
 const tone=(f1,f2,d,ty,v)=>{if(!ac)return;const o=ac.createOscillator(),g=ac.createGain();o.type=ty;o.frequency.setValueAtTime(f1,ac.currentTime);o.frequency.exponentialRampToValueAtTime(f2,ac.currentTime+d);g.gain.setValueAtTime(v,ac.currentTime);g.gain.exponentialRampToValueAtTime(.001,ac.currentTime+d);o.connect(g).connect(ac.destination);o.start();o.stop(ac.currentTime+d)};
 const fartS=(v=.25)=>{tone(110+Math.random()*40,45,.5,'sawtooth',v);tone(70,30,.5,'square',v/2)},squeak=()=>tone(1800,2600,.09,'sine',.1);
-function peer(id,init){if(peers[id])return peers[id];const pc=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]}),o={pc,pan:null};
+addEventListener('pointerdown',()=>{if(ac&&ac.state!='running')ac.resume()});
+function voz(){const k=Object.values(peers);if(!k.length)return '🎙 Voz: esperando amigos';return '🎙 Voz: '+k.map(p=>{const st=p.pc.iceConnectionState;return (p.pan?'🔊':'⏳')+(st=='connected'||st=='completed'?'conectada':st=='failed'?'FALLÓ (red bloqueada)':'conectando...')}).join(' | ')}
+function peer(id,init){if(peers[id])return peers[id];const pc=new RTCPeerConnection({iceServers:[{urls:['stun:stun.l.google.com:19302','stun:stun1.l.google.com:19302']},{urls:['turn:openrelay.metered.ca:80','turn:openrelay.metered.ca:443','turns:openrelay.metered.ca:443?transport=tcp'],username:'openrelayproject',credential:'openrelayproject'}]}),o={pc,pan:null,q:[]};
 if(mic)mic.getTracks().forEach(t=>pc.addTrack(t,mic));else pc.addTransceiver('audio',{direction:'recvonly'});
 pc.onicecandidate=e=>e.candidate&&send({t:'sig',to:id,d:{c:e.candidate}});
 pc.ontrack=e=>{const st=e.streams[0],a=new Audio();a.srcObject=st;a.muted=true;a.play().catch(()=>{});
 const src=ac.createMediaStreamSource(st),p=ac.createPanner();p.panningModel='HRTF';p.distanceModel='linear';p.refDistance=2;p.maxDistance=22;p.rolloffFactor=1;src.connect(p).connect(ac.destination);o.pan=p};
 if(init)pc.onnegotiationneeded=async()=>{await pc.setLocalDescription(await pc.createOffer());send({t:'sig',to:id,d:{s:pc.localDescription}})};
 return peers[id]=o}
-async function sig(from,d){const pc=peer(from,false).pc;try{if(d.s){await pc.setRemoteDescription(d.s);if(d.s.type=='offer'){await pc.setLocalDescription(await pc.createAnswer());send({t:'sig',to:from,d:{s:pc.localDescription}})}}else if(d.c)await pc.addIceCandidate(d.c)}catch(e){}}
+async function sig(from,d){const o=peer(from,false),pc=o.pc;try{if(d.s){await pc.setRemoteDescription(d.s);while(o.q.length)await pc.addIceCandidate(o.q.shift());if(d.s.type=='offer'){await pc.setLocalDescription(await pc.createAnswer());send({t:'sig',to:from,d:{s:pc.localDescription}})}}else if(d.c){if(pc.remoteDescription)await pc.addIceCandidate(d.c);else o.q.push(d.c)}}catch(e){}}
 // ---- UI
 function toast(s){const m=$('msg');m.textContent=s;m.style.opacity=1;msgT=2.2}
 function show(h){paused=true;$('ov').style.display='flex';$('box').innerHTML=h;document.exitPointerLock&&document.exitPointerLock()}
 function hide(){$('ov').style.display='none';paused=false;if(!touch)cv.requestPointerLock()}
 show('<h1>🏚️ Mansión Maldita</h1><p>Sala: <b>'+room+'</b> (compartí el link con <code>?room=nombre</code>). Resolvé los <b>4 acertijos</b> entre todos, juntá las llaves y abrí la puerta. Cuidado con las trampas del piso y los bichos: si te agarran quedás caído y un amigo tiene que quedarse cerca 3 segundos para reanimarte. Tu voz llega más lejos si gritás y menos si susurrás.</p><button onclick="go(true)">Entrar con micrófono 🎤</button><button onclick="go(false)" style="background:#6b6140">Entrar sin micrófono</button>');
 window.go=async w=>{ac=new (window.AudioContext||window.webkitAudioContext)();if(w)try{mic=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}});$('mute').style.display='block';an=ac.createAnalyser();an.fftSize=512;buf=new Uint8Array(512);ac.createMediaStreamSource(mic).connect(an)}catch(e){}
-ws=new WebSocket((location.protocol=='https:'?'wss://':'ws://')+location.host+'/ws?room='+room);ws.onmessage=onMsg;ws.onclose=()=>show('<h1>Conexión perdida</h1><button onclick="location.reload()">Reconectar</button>');
+ac.resume();ws=new WebSocket((location.protocol=='https:'?'wss://':'ws://')+location.host+'/ws?room='+room);ws.onmessage=onMsg;ws.onclose=()=>show('<h1>Conexión perdida</h1><button onclick="location.reload()">Reconectar</button>');
 setInterval(()=>{if(built)send({t:'s',x:+P.x.toFixed(2),z:+P.z.toFixed(2),y:+P.yaw.toFixed(2),e:eff?eff.ty:0,v:+myR.toFixed(1)})},50)};
 $('mute').onclick=()=>{const t=mic.getAudioTracks()[0];t.enabled=!t.enabled;$('mute').textContent=t.enabled?'🎤':'🔇'};
 function onMsg(e){const m=JSON.parse(e.data),t=m.t;
@@ -139,7 +141,7 @@ function loop(){requestAnimationFrame(loop);const dt=Math.min(clk.getDelta(),.05
 let sp=4,r=.3,eh=1.6,fov=75,wob=0;const ty=eff&&eff.ty;
 if(ty=='chico'){sp=3;r=.12;eh=.5}if(ty=='mutante'){r=.45;eh=2.1;fov=105;wob=1}if(ty=='fuerza')sp=5;if(ty=='vel')sp=9;if(ty=='rata'){sp=6;r=.12;eh=.3}
 if(down)eh=.3;
-if(an){an.getByteTimeDomainData(buf);let q=0;for(let i=0;i<512;i++){const v=(buf[i]-128)/128;q+=v*v}lvl=Math.max(Math.sqrt(q/512),lvl*.97);myR=clamp(4+lvl*110,4,32)}
+if(an){an.getByteTimeDomainData(buf);let q=0;for(let i=0;i<512;i++){const v=(buf[i]-128)/128;q+=v*v}lvl=Math.max(Math.sqrt(q/512),lvl*.97);myR=clamp(6+lvl*120,6,32)}
 if(eff){eff.t-=dt;if(eff.t<=0){eff=null;$('tint').style.opacity=0;$('rat').style.display='none';toast('Se te pasó el efecto')}}
 let fx=(kd.KeyD||kd.ArrowRight?1:0)-(kd.KeyA||kd.ArrowLeft?1:0)+jv[0],fy=(kd.KeyW||kd.ArrowUp?1:0)-(kd.KeyS||kd.ArrowDown?1:0)-jv[1];
 const l=Math.hypot(fx,fy);if(down){fx=fy=0}else if(l>1){fx/=l;fy/=l}const s=Math.sin(P.yaw),c=Math.cos(P.yaw);mv((fx*c-fy*s)*sp*dt,(-fx*s-fy*c)*sp*dt,r,ty=='fuerza');
@@ -156,6 +158,6 @@ pots.forEach(p=>{if(down||!p||!p.g.visible)return;p.g.rotation.y+=dt*2;p.g.posit
 peds.forEach((p,i)=>{if(p.done||down)return;p.m.rotation.y+=dt*2;p.cd-=dt;if(p.cd<=0&&Math.hypot(p.m.position.x-P.x,p.m.position.z-P.z)<1.6)riddle(i)});
 if(!down&&Math.hypot(exitM.position.x-P.x,exitM.position.z-P.z)<1.6){if(keys>=peds.length)send({t:'win'});else if(msgT<1)toast('🔒 Faltan llaves ('+keys+'/'+peds.length+')')}
 if(msgT>0){msgT-=dt;if(msgT<=0)$('msg').style.opacity=0}
-$('hud').innerHTML='🔑 '+keys+'/'+(peds.length||4)+' · 👥 '+(Object.keys(others).length+1)+(mic?' · '+(myR<9?'🤫':myR<20?'🗣':'📢')+' '+Math.round(myR)+'m':'')+(eff?'<br>'+POT[eff.ty][0]+' '+Math.ceil(eff.t)+'s':'')+(down?'<br>💀 Estás caído. Que un amigo se te acerque: '+Math.round(rvp/3*100)+'%':'')+(near?'<br>🤝 Reanimando... quedate cerca':'');
+$('hud').innerHTML='🔑 '+keys+'/'+(peds.length||4)+' · 👥 '+(Object.keys(others).length+1)+(mic?' · '+(myR<9?'🤫':myR<20?'🗣':'📢')+' '+Math.round(myR)+'m':'')+(eff?'<br>'+POT[eff.ty][0]+' '+Math.ceil(eff.t)+'s':'')+(down?'<br>💀 Estás caído. Que un amigo se te acerque: '+Math.round(rvp/3*100)+'%':'')+(near?'<br>🤝 Reanimando... quedate cerca':'')+'<br>'+(mic?voz():'🎙 Sin micrófono (recargá y aceptá el permiso)');
 R.render(sc,cam)}
 </script></body></html>
